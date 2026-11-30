@@ -1,222 +1,773 @@
 # Movie Recommendation System
 
-A complete, runnable content-based movie recommendation system built with Python, pandas, scikit-learn, and Streamlit — using the TMDB 5000 Movie dataset. Pick a movie, and it recommends similar ones, with a real explanation of *why*, computed entirely from local data (no external AI API is used for the recommendations themselves).
+[![Python](https://img.shields.io/badge/Python-3.9%2B-blue.svg)](https://www.python.org/)
+[![Streamlit](https://img.shields.io/badge/Streamlit-App-red.svg)](https://streamlit.io/)
+[![scikit-learn](https://img.shields.io/badge/scikit--learn-Machine%20Learning-orange.svg)](https://scikit-learn.org/)
+[![Dataset](https://img.shields.io/badge/Dataset-TMDB%205000-01d277.svg)](https://www.kaggle.com/datasets/tmdb/tmdb-movie-metadata)
 
-## 1. Project Objective
+A complete content-based movie recommendation application built with **Python, pandas, scikit-learn, and Streamlit**. The system uses the TMDB 5000 Movie Dataset to find movies that share similar plots, genres, keywords, actors, and directors.
 
-Build a web application where a user selects or searches for a movie and receives a ranked list of similar movies, along with the similarity score and the actual shared metadata (genre, director, cast, keywords) that drove each recommendation. The goal is to demonstrate, end-to-end and transparently, how a content-based recommender actually works — not to call an external AI service and treat it as a black box.
+Users can search for a movie, choose how many recommendations to display, and receive:
 
-## 2. Dataset
+- A ranked list of similar movies
+- A cosine-similarity percentage for every result
+- Movie posters when a TMDB API key is configured
+- A short movie overview
+- A real explanation of shared genres, cast, directors, and keywords
 
-This project uses the **TMDB 5000 Movie Dataset**, a well-known public dataset originally sourced from [The Movie Database (TMDB)](https://www.themoviedb.org/) and widely mirrored for ML coursework. It consists of two CSV files:
+All preprocessing, vectorization, model loading, and recommendations are performed locally. An internet connection is only required for optional TMDB poster requests.
 
-- `tmdb_5000_movies.csv` — budget, genres, keywords, overview, popularity, release date, revenue, runtime, title, vote average/count, and more (4,803 movies).
-- `tmdb_5000_credits.csv` — cast and crew (director, producer, etc.) for each movie, keyed by `movie_id`.
+---
 
-Both files are already included in `data/` in this project. If you need to re-download them, search for "TMDB 5000 Movie Dataset" — it's available on Kaggle and mirrored in several public GitHub repositories.
+## Table of Contents
 
-**Note:** TMDB's `genres`, `keywords`, `cast`, and `crew` columns are stored as *JSON-like strings* inside the CSV, e.g. `"[{"id": 28, "name": "Action"}, ...]"`. `preprocess.py` parses these safely with `ast.literal_eval` (not `eval`, which would execute arbitrary code).
+- [Project Overview](#project-overview)
+- [Key Features](#key-features)
+- [How the Recommendation System Works](#how-the-recommendation-system-works)
+- [Dataset](#dataset)
+- [Technology Stack](#technology-stack)
+- [Project Architecture](#project-architecture)
+- [Project Structure](#project-structure)
+- [Installation](#installation)
+- [Running the Application](#running-the-application)
+- [Using the Streamlit Application](#using-the-streamlit-application)
+- [Optional TMDB Poster Integration](#optional-tmdb-poster-integration)
+- [Command-Line Usage](#command-line-usage)
+- [Preprocessing and Model Details](#preprocessing-and-model-details)
+- [Model Evaluation](#model-evaluation)
+- [Example Recommendations](#example-recommendations)
+- [Limitations](#limitations)
+- [Troubleshooting](#troubleshooting)
+- [Future Improvements](#future-improvements)
+- [Contributing](#contributing)
+- [License](#license)
 
-## 3. Recommendation System Concept
+---
 
-There are two broad families of recommender systems:
+## Project Overview
 
-- **Content-based filtering** (used here): recommends items similar *in content* to something the user already likes — similar genres, cast, plot, etc. Works from day one, even for a brand-new user, since it needs no history — only the item's own metadata.
-- **Collaborative filtering** (not used here): recommends items that *other, similar users* also liked, based on rating/interaction history across many users. It can surface non-obvious connections but needs a large base of user behavior data to work well, and can't recommend brand-new items no one has interacted with yet (the "cold start" problem).
+The goal of this project is to demonstrate an explainable content-based recommender system from beginning to end. It combines movie metadata into a text document for every movie, converts those documents into numerical feature vectors, and identifies the nearest neighbors of a selected movie.
 
-This project implements **content-based filtering**, since it's self-contained, explainable, and doesn't require any user history or ratings database.
+The project is suitable for:
 
-## 4. Feature Engineering
+- Python and machine learning learning projects
+- Demonstrating content-based filtering
+- Understanding natural-language feature engineering
+- Learning about sparse matrices and cosine similarity
+- Practicing a complete Streamlit application deployment
+- Portfolio, coursework, and academic presentations
 
-For each movie, `preprocess.py` builds one combined text "document" (called `tags`) from:
+This is not a rating-based collaborative recommender. It does not learn from other users or maintain viewing history. If two users select the same movie, they receive the same recommendations.
 
-- **Overview** — the plot summary, lowercased and split into words.
-- **Genres** — e.g. `["Action", "Adventure", "Science Fiction"]`.
-- **Keywords** — TMDB's own tags for themes/subjects, e.g. `["space", "alien", "culture clash"]`.
-- **Top cast** — the 3 most prominent actors (TMDB lists cast roughly in order of billing/importance).
-- **Director** — extracted from the `crew` column by finding the entry whose `job` is `"Director"`.
+---
 
-**Multi-word normalization:** before combining, every genre/keyword/cast/director entry has its spaces removed and is lowercased — e.g. `"Science Fiction"` → `"sciencefiction"`, `"Sam Worthington"` → `"samworthington"`, `"Christopher Nolan"` → `"christophernolan"`. Without this, a vectorizer would split `"Science Fiction"` into the two independent words *science* and *fiction*, incorrectly linking this movie to any unrelated movie whose overview merely mentions "science," or conflating two different people who share a first name. Collapsing each named entity into a single token keeps every relationship meaningful.
+## Key Features
 
-Data cleaning also handles:
+- Search or select a movie from an interactive Streamlit interface
+- Match titles exactly or use fuzzy matching for typos
+- Generate between 3 and 20 recommendations
+- Remove the selected movie from its own recommendation list
+- Calculate cosine-similarity scores
+- Display shared genre, director, cast, and keyword explanations
+- Fetch optional movie posters from TMDB
+- Use automatic fallback placeholders when no poster or API key is available
+- Cache the processed data and fitted model for faster Streamlit interactions
+- Save trained artifacts locally for reuse across app starts
+- Automatically rebuild stale or missing model artifacts
+- Include an illustrative Precision@K demonstration
+- Display clear setup instructions when the source dataset is missing
 
-- **Missing values** — a missing overview/tagline becomes `""` rather than dropping the movie (genre/cast/director alone can still drive a decent recommendation); rows missing a title or id are dropped since they can't be shown or matched.
-- **Duplicates** — movies are de-duplicated by both `id` and `title`.
-- **Empty-signal movies** — a movie left with zero words in its final `tags` (no overview, genres, keywords, cast, or director at all) is dropped, since there's no content to compare it against.
+---
 
-## 5. Vectorization
+## How the Recommendation System Works
 
-The combined `tags` text for all ~4,800 movies is converted into numeric vectors with scikit-learn's **`CountVectorizer`** — a classic "bag of words" model:
+The complete recommendation pipeline is:
 
-- Every distinct word/token across all movies becomes one column (capped at the 5,000 most frequent, via `max_features=5000`).
-- English stop words ("the", "and", "is", ...) are removed automatically (`stop_words="english"`).
-- Each movie becomes a row vector where each value is *how many times* that word appears in its `tags`.
-
-The result is a sparse matrix of shape `(4800 movies, ≤5000 words)` — sparse because the overwhelming majority of the 5,000 words don't appear in any given movie's tags, so scikit-learn only stores the non-zero entries.
-
-## 6. Cosine Similarity
-
-Cosine similarity measures how similar two vectors are by the *angle* between them, ignoring magnitude:
-
+```text
+Two TMDB CSV files
+        |
+        v
+Merge on TMDB movie ID
+        |
+        v
+Clean missing and duplicate records
+        |
+        v
+Parse genres, keywords, cast, and crew
+        |
+        v
+Normalize and combine selected metadata into "tags"
+        |
+        v
+CountVectorizer: text documents -> sparse numerical vectors
+        |
+        v
+NearestNeighbors: cosine-distance similarity index
+        |
+        v
+Rank similar movies and exclude the selected movie
+        |
+        v
+Return titles, scores, metadata, and explanations
 ```
-cosine_similarity(A, B) = (A · B) / (||A|| * ||B||)
+
+### 1. Feature Engineering
+
+For every movie, `preprocess.py` creates a combined `tags` document using:
+
+| Feature | Processing |
+|---|---|
+| Overview | Lowercased and split into words |
+| Genres | Parsed from TMDB JSON and converted into normalized tokens |
+| Keywords | Parsed from TMDB JSON and converted into normalized tokens |
+| Cast | The three highest-billed cast members are selected |
+| Director | Extracted from the crew list where `job == "Director"` |
+
+Multi-word metadata is converted into one token. For example:
+
+```text
+Science Fiction -> sciencefiction
+Sam Worthington -> samworthington
+Christopher Nolan -> christophernolan
 ```
 
-- `A · B` is the dot product (sum of element-wise products).
-- `||A||` and `||B||` are the vectors' magnitudes (Euclidean length).
-- The result ranges from **0** (completely different/orthogonal — no shared words) to **1** (pointing in exactly the same direction — identical word-usage pattern).
+This prevents a person or genre name from being split into separate generic words that may incorrectly match unrelated content.
 
-This matters more than raw word-overlap counts because it's **length-independent**: a movie with a long overview naturally has more total words than one with a short overview, but cosine similarity only cares about the *proportional* word pattern, not the absolute counts. A short and a long overview that both emphasize the same words/genres/cast will still score highly similar.
+### 2. Text Vectorization
 
-### A tiny worked example
+`recommender.py` uses `CountVectorizer` to transform the combined text documents into a sparse numeric matrix:
 
-Suppose after vectorizing on a tiny 4-word vocabulary `[action, space, alien, drama]`, two movies have these counts:
+- `max_features=5000` limits the vocabulary to the 5000 most frequent features
+- `stop_words="english"` removes common words such as "the", "and", and "is"
+- Each row represents one movie
+- Each column represents one retained word or normalized metadata token
+- Each cell represents the frequency of that token in the movie's combined tags
 
-```
-Movie A: [2, 1, 1, 0]
-Movie B: [1, 1, 1, 0]
-```
+The fitted model creates a feature matrix with shape `(4800, 5000)` and 133,531 stored non-zero values. Sparse storage avoids storing thousands of zero values for every movie.
 
-```
-A · B      = (2*1) + (1*1) + (1*1) + (0*0) = 4
-||A||      = sqrt(2² + 1² + 1² + 0²) = sqrt(6) ≈ 2.449
-||B||      = sqrt(1² + 1² + 1² + 0²) = sqrt(3) ≈ 1.732
+### 3. Cosine Similarity
 
-cosine_similarity(A, B) = 4 / (2.449 * 1.732) ≈ 4 / 4.243 ≈ 0.943
-```
+Cosine similarity compares the angle between two movie feature vectors:
 
-A similarity of **~0.94** means these two movies' word-usage patterns are very close (both are action/space/alien-heavy, neither mentions drama).
+\[
+\text{cosine similarity}(A,B)=\frac{A\cdot B}{||A||\times||B||}
+\]
 
-### Why NearestNeighbors instead of a full similarity matrix
+The value ranges from 0 to 1:
 
-A naive implementation would precompute a full `4800 x 4800` matrix of every pairwise similarity. That's about 23 million numbers — manageable at this dataset size, but it grows **quadratically**: double the movies, and the matrix grows roughly 4x. Instead, `recommender.py` fits scikit-learn's **`NearestNeighbors(metric="cosine")`** directly on the sparse feature matrix. It computes cosine similarity only for the one movie you actually query, on demand, so memory use scales with the (sparse) feature matrix itself rather than the square of the number of movies — the same underlying math, computed lazily and efficiently.
+- `1.0`: the vectors point in the same direction and are maximally similar
+- `0.0`: there is no shared non-zero feature
+- Intermediate values: partial similarity
 
-## 7. Application Architecture
+The application converts cosine distance into similarity using:
 
-```
-Movie Dataset (data/*.csv)
-        │
-        ▼
-  preprocess.py     — clean, merge, parse JSON columns, engineer 'tags'
-        │
-        ▼
- models/processed_movies.pkl   (cleaned DataFrame)
-        │
-        ▼
-  recommender.py    — CountVectorizer → NearestNeighbors(cosine) → recommend()
-        │
-        ▼
- models/{vectorizer, feature_matrix, nn_model}.pkl   (cached, reused on restart)
-        │
-        ▼
-     app.py         — Streamlit UI: search, select, recommend, display, explain
+```text
+similarity = 1 - cosine distance
 ```
 
-`app.py` never touches the ML internals directly — it calls `recommend()` from `recommender.py`, which is deliberately a single, self-contained, reusable function (usable from a script, notebook, or the app alike).
+Cosine similarity is preferable to a raw dot product here because it is less affected by differences in document length.
 
-## 8. Project Structure
+### 4. Nearest-Neighbor Search
 
+The project fits a `NearestNeighbors` index with:
+
+- `metric="cosine"`
+- `algorithm="brute"`
+
+It requests one extra neighbor because the selected movie is always the closest result. The selected movie is then excluded from the response.
+
+The process is memory-efficient for this dataset: the application stores a sparse feature matrix rather than a full 4800 by 4800 pairwise similarity matrix.
+
+### 5. Recommendation Explanation
+
+Every recommendation contains a set of deterministic explanations generated from the processed metadata. The explanation compares the selected movie and recommended movie and reports intersections in:
+
+1. Genres
+2. Directors
+3. Cast
+4. Keywords
+
+Explanations are based on actual shared metadata; they are not random or generated by an external AI API.
+
+---
+
+## Dataset
+
+This project uses the **TMDB 5000 Movie Dataset**, containing two linked CSV files:
+
+| File | Purpose |
+|---|---|
+| `data/tmdb_5000_movies.csv` | Movies, plots, genres, keywords, release information, popularity, and votes |
+| `data/tmdb_5000_credits.csv` | Cast and crew information for each movie |
+
+The tables are joined using `movies.id == credits.movie_id`.
+
+The original public dataset is available through [TMDB Movie Metadata on Kaggle](https://www.kaggle.com/datasets/tmdb/tmdb-movie-metadata). Both CSV files are already expected to exist in the local `data/` directory.
+
+### Dataset Cleaning
+
+The preprocessing module:
+
+- Fills missing overviews and taglines with empty strings
+- Drops records with no title or TMDB ID
+- Removes duplicate IDs and duplicate titles
+- Parses JSON-like strings safely with `ast.literal_eval`
+- Keeps the first director found in the crew list
+- Keeps up to three cast members
+- Creates separate normalized and display-friendly metadata fields
+- Drops movies that have no usable text after feature engineering
+- Saves the processed DataFrame as `models/processed_movies.pkl`
+
+The final processed dataset contains approximately 4,800 unique movies.
+
+---
+
+## Technology Stack
+
+| Technology | Purpose |
+|---|---|
+| Python 3.9+ | Primary implementation language |
+| pandas | CSV loading, merging, cleaning, and DataFrame operations |
+| NumPy | Numerical support used by the data science stack |
+| scikit-learn | Count vectorization and nearest-neighbor similarity search |
+| Streamlit | Interactive browser-based user interface |
+| python-dotenv | Loading the optional TMDB API key from `.env` |
+| Requests | Optional poster API calls |
+| TMDB API | Optional movie poster retrieval |
+
+---
+
+## Project Architecture
+
+```text
+data/tmdb_5000_movies.csv
+data/tmdb_5000_credits.csv
+              |
+              v
+preprocess.py
+  - merge datasets
+  - clean records
+  - parse metadata
+  - build normalized tags
+              |
+              v
+models/processed_movies.pkl
+              |
+              v
+recommender.py
+  - fit CountVectorizer
+  - fit NearestNeighbors
+  - fuzzy title lookup
+  - recommendation ranking
+  - shared-feature explanation
+              |
+              v
+models/vectorizer.pkl
+models/feature_matrix.pkl
+models/nn_model.pkl
+              |
+              v
+app.py
+  - Streamlit interface
+  - movie selection
+  - result cards
+  - poster lookup
+  - evaluation view
 ```
-movie-recommendation-system/
-├── app.py                    # Streamlit web application (UI + orchestration)
-├── recommender.py            # Vectorization, similarity index, recommend()
-├── preprocess.py             # Data cleaning & feature engineering
+
+The modules have separate responsibilities:
+
+- `preprocess.py`: data cleaning and feature engineering only
+- `recommender.py`: vectorization, similarity search, lookup, and explanations
+- `app.py`: interface and application orchestration
+
+---
+
+## Project Structure
+
+```text
+Movie_Recommendation_System/
+├── app.py                     # Streamlit application
+├── recommender.py             # Vectorization and recommendation logic
+├── preprocess.py              # Data cleaning and feature engineering
+├── requirements.txt           # Python dependencies
+├── .env.example               # Example optional API configuration
+├── .gitignore                 # Ignored environments, secrets, and model files
+├── README.md                  # Project documentation
 ├── data/
-│   ├── tmdb_5000_movies.csv
-│   └── tmdb_5000_credits.csv
-├── models/
-│   ├── processed_movies.pkl  # cleaned DataFrame (from preprocess.py)
-│   ├── vectorizer.pkl        # fitted CountVectorizer
-│   ├── feature_matrix.pkl    # sparse bag-of-words matrix
-│   └── nn_model.pkl          # fitted NearestNeighbors (cosine) index
-├── requirements.txt
-├── .env.example
-├── .gitignore
-└── README.md
+│   ├── tmdb_5000_movies.csv   # Movie metadata
+│   └── tmdb_5000_credits.csv  # Cast and crew metadata
+└── models/
+    ├── processed_movies.pkl   # Cleaned DataFrame
+    ├── vectorizer.pkl         # Fitted CountVectorizer
+    ├── feature_matrix.pkl     # Sparse movie feature matrix
+    └── nn_model.pkl           # Fitted cosine NearestNeighbors index
 ```
 
-## 9. Installation
+The files inside `models/` can be regenerated and are ignored by Git. This allows the app to rebuild them when the dataset or processed model changes.
 
-Requires Python 3.9+.
+---
 
-```bash
-git clone <this-repo-url>
-cd movie-recommendation-system
+## Installation
+
+### Requirements
+
+- Python 3.9 or newer
+- `pip`
+- A virtual environment is recommended
+- Git, if cloning the repository
+
+### Windows
+
+```powershell
+git clone https://github.com/msdcitskills-stack/Movie_Recommendation_System.git
+cd Movie_Recommendation_System
+
 python -m venv venv
-source venv/bin/activate        # On Windows: venv\Scripts\activate
+.\venv\Scripts\activate
+
+python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-## 10. Dataset Placement
+### macOS or Linux
 
-The dataset is already included under `data/`. If you're setting the project up fresh, make sure these two files exist before running anything:
+```bash
+git clone https://github.com/msdcitskills-stack/Movie_Recommendation_System.git
+cd Movie_Recommendation_System
 
+python3 -m venv venv
+source venv/bin/activate
+
+python -m pip install --upgrade pip
+pip install -r requirements.txt
 ```
+
+Confirm that these files exist before starting:
+
+```text
 data/tmdb_5000_movies.csv
 data/tmdb_5000_credits.csv
 ```
 
-## 11. Running the Project
+---
 
-Preprocessing and model-building both run automatically the first time you launch the app — but you can also run them explicitly:
+## Running the Application
+
+### Recommended: run the complete app
 
 ```bash
-python preprocess.py     # cleans the data -> models/processed_movies.pkl
-python recommender.py    # builds the vectorizer/similarity index, runs a quick smoke test
-streamlit run app.py     # launches the web app
+streamlit run app.py
 ```
 
-The app opens at `http://localhost:8501`. If the dataset CSVs are missing, it shows clear on-screen setup instructions instead of crashing.
+Open the local URL displayed by Streamlit, normally:
 
-## 12. Optional TMDB Poster Setup
+```text
+http://localhost:8501
+```
 
-Movie posters are entirely optional — the app is fully functional without them (a placeholder card is shown instead). To enable real posters:
+The app automatically performs the following tasks on the first run:
 
-1. Create a free TMDB account and generate an API key: <https://www.themoviedb.org/settings/api>
+1. Loads or creates `models/processed_movies.pkl`
+2. Loads cached model files or builds new ones
+3. Fits `CountVectorizer`
+4. Builds the cosine `NearestNeighbors` index
+5. Renders the recommendation and evaluation tabs
+
+### Run individual pipeline stages
+
+```bash
+# Clean and merge the source datasets
+python preprocess.py
+
+# Build the vectorizer and nearest-neighbor model
+python recommender.py
+
+# Launch the web interface
+streamlit run app.py
+```
+
+`python recommender.py` performs a quick smoke test by requesting recommendations for Avatar.
+
+---
+
+## Using the Streamlit Application
+
+### Recommend Tab
+
+The **Recommend** tab provides two movie-selection methods:
+
+#### Pick from list
+
+1. Enter text in **Search movies** to filter titles
+2. Select a movie from the dropdown
+3. Set the number of recommendations using the slider
+4. Click **Recommend**
+
+The dropdown is limited to 300 matching titles at a time to keep the interface responsive.
+
+#### Type a title
+
+1. Enter a movie title manually
+2. Set the number of recommendations
+3. Click **Recommend**
+
+The lookup:
+
+- Ignores capitalization
+- Tries exact title matching first
+- Uses fuzzy matching for moderately close titles
+- Returns suggestions for misspelled or unknown titles
+
+### Recommendation Cards
+
+Every result card includes:
+
+- Optional TMDB poster or a built-in placeholder
+- Movie title
+- Genre list
+- Similarity percentage
+- Short overview
+- An expandable **Why was this recommended?** explanation
+
+If no specific shared metadata is found, the card explains that the recommendation was based on the overall text profile.
+
+### About & Evaluation Tab
+
+The second tab explains the content-based pipeline, recommender evaluation concepts, project limitations, and an interactive illustrative Precision@K example.
+
+---
+
+## Optional TMDB Poster Integration
+
+Poster images are optional. The recommendation engine does not require an API key.
+
+### Enable posters
+
+1. Create a TMDB account and generate an API key:
+
+   [TMDB API Settings](https://www.themoviedb.org/settings/api)
+
 2. Copy `.env.example` to `.env`:
+
+   Windows:
+
+   ```powershell
+   Copy-Item .env.example .env
+   ```
+
+   macOS/Linux:
+
    ```bash
    cp .env.example .env
    ```
-3. Edit `.env` and set your key:
+
+3. Replace the example value in `.env`:
+
+   ```dotenv
+   TMDB_API_KEY=your_real_tmdb_api_key
    ```
-   TMDB_API_KEY=your_real_key_here
-   ```
-4. Restart the app. `.env` is gitignored, so your key is never committed. **No key is ever hard-coded in the source.**
 
-## 13. Example Recommendations
+4. Restart Streamlit.
 
-Running `python recommender.py` (or the app) for a few well-known movies:
+Poster responses are cached for 24 hours. Missing keys, network failures, rate limits, and missing poster images safely fall back to placeholders.
 
-**Avatar** → Titan A.E., Small Soldiers, Ender's Game, Independence Day, Aliens vs Predator: Requiem — all sci-fi/action/adventure titles, matching Avatar's genre and thematic keywords.
+Never commit `.env` or publish your real API key.
 
-**The Dark Knight Rises** → The Dark Knight, Batman Begins, Batman Returns, Batman, Batman Forever — every one of these shares either the director (Christopher Nolan, for the first two), the lead actor (Christian Bale), or Batman/Gotham-related keywords, all surfaced explicitly in the "Why was this recommended?" panel.
+---
 
-These results demonstrate the system correctly picking up on genre, director, cast, and keyword signals — not just superficial title similarity.
+## Command-Line Usage
 
-## 14. Model Evaluation
+Use the recommendation function directly in Python:
 
-Recommender systems don't have a single "accuracy" number the way a classifier does — there's no ground-truth "correct" recommendation to check against. This project's "About & Evaluation" tab covers the standard ways such systems are actually assessed:
+```python
+from recommender import recommend
 
-- **Similarity analysis** — inspecting the raw cosine similarity scores returned for a query (shown on every recommendation card).
-- **Example recommendation inspection** — manually spot-checking well-known movies (franchises, a director's filmography) and confirming the results make intuitive sense — the most common way small content-based systems are sanity-checked in practice.
-- **Precision@K (concept)** — of the top K recommendations, what fraction are actually "relevant"? In production this requires real user feedback (clicks, ratings). This project includes an illustrative, clearly-labeled heuristic (genre overlap as a proxy for "relevant") purely to demonstrate the *concept* — it is **not** presented as a real accuracy metric anywhere in the app.
-- **Limitations of content-based filtering** — no collaborative signal, cold start for sparsely-described movies, tends toward overspecialization (more of the same rather than serendipity), no notion of movie quality/rating, and a vocabulary frozen at build time. Full discussion is in the app's "About & Evaluation" tab.
+output = recommend("Avatar", 5)
 
-This project intentionally does **not** display any fabricated accuracy percentage.
+if output["status"] == "ok":
+    print(output["results"][["title", "similarity", "genres_display"]])
+else:
+    print(output["suggestions"])
+```
 
-## 15. Limitations
+The function returns:
 
-- Recommendations are driven purely by text/metadata similarity, not by user taste, ratings, or box-office success.
-- A movie with sparse metadata (short overview, no keywords) will generate weak recommendations.
-- The vocabulary is fixed at the time `CountVectorizer` is fit; a synonym or newly coined term never seen in this dataset won't match.
-- No personalization: two different users searching the same movie get identical results.
+```text
+status        "ok" or "not_found"
+matched_title The title resolved by exact or fuzzy matching
+results       DataFrame of ranked recommendations
+suggestions   Suggested titles when the movie is not found
+```
 
-## 16. Future Improvements
+An explicit recommendation call can also reuse already loaded artifacts:
 
-- **Collaborative filtering** — incorporate a user-item ratings matrix (e.g. via matrix factorization / SVD) to recommend based on what similar *users* liked, not just similar *content*.
-- **Hybrid recommendation** — blend content-based and collaborative scores (e.g. weighted average) to get the best of both: cold-start coverage from content-based, and taste-pattern discovery from collaborative.
-- **User-personalized recommendations** — track a user's viewing/rating history and bias recommendations toward their historical preferences (genre weighting, favorite directors/actors).
-- **TF-IDF instead of raw counts** — down-weight very common words automatically instead of relying solely on the stop-word list.
-- **Feature weighting** — currently overview words, genres, keywords, cast, and director are all weighted equally by simple concatenation; tuning relative importance (e.g. repeating the director token to boost its weight) could improve results.
-- **Stemming/lemmatization** on overview text (e.g. "running"/"ran"/"runs" → "run") to reduce vocabulary fragmentation.
-- **Public deployment** (Streamlit Community Cloud, Docker) instead of local-only.
+```python
+from recommender import (
+    get_or_build_model,
+    load_processed_movies,
+    recommend,
+)
+
+df = load_processed_movies()
+vectorizer, feature_matrix, nn_model = get_or_build_model(df)
+
+output = recommend(
+    "The Dark Knight",
+    10,
+    df,
+    vectorizer,
+    feature_matrix,
+    nn_model,
+)
+```
+
+---
+
+## Preprocessing and Model Details
+
+### JSON Parsing
+
+TMDB stores fields such as genres and cast as JSON-like strings inside the CSV files. The project safely parses these strings using `ast.literal_eval`.
+
+It does not use Python `eval`, preventing arbitrary code execution from untrusted CSV text.
+
+### Data Deduplication
+
+Rows are deduplicated:
+
+1. By TMDB `id`
+2. By title
+
+The first occurrence is retained.
+
+### Model Artifacts
+
+| Artifact | Description |
+|---|---|
+| `processed_movies.pkl` | Cleaned and feature-engineered DataFrame |
+| `vectorizer.pkl` | Fitted 5000-feature `CountVectorizer` |
+| `feature_matrix.pkl` | Sparse `(4800, 5000)` movie feature matrix |
+| `nn_model.pkl` | Fitted brute-force cosine-neighbor index |
+
+If the model artifacts are missing or unreadable, or if the matrix row count differs from the processed dataset, the app rebuilds the model.
+
+Streamlit caches the model in memory with `st.cache_resource`, so it is not rebuilt on every widget interaction. The poster API is cached separately with `st.cache_data`.
+
+---
+
+## Model Evaluation
+
+Recommender systems do not have a single standard "accuracy" value in the same way a classifier does. There may be no objective answer to which movie should be recommended.
+
+This project uses several transparent evaluation approaches:
+
+### Similarity Inspection
+
+Each card displays an actual cosine-similarity percentage. Higher scores indicate more similar text feature vectors.
+
+### Qualitative Example Testing
+
+Known relationships can be tested manually, such as:
+
+- Sequels and franchise entries
+- Movies with the same director
+- Movies with the same principal cast
+- Movies within closely related genres
+
+### Illustrative Precision@K
+
+Precision@K is:
+
+\[
+\text{Precision@K}=\frac{\text{number of relevant results in top K}}{K}
+\]
+
+Real Precision@K requires user feedback, ratings, watch history, or relevance judgments. This project does not have that information.
+
+Instead, the app provides a clearly labeled teaching heuristic:
+
+```text
+A recommendation is considered relevant for this demo
+only if it shares at least one genre with the query movie.
+```
+
+This is **not** presented as validated model accuracy and should not be used as a production quality metric.
+
+---
+
+## Example Recommendations
+
+### Avatar
+
+Avatar has strong science-fiction, fantasy, action, and adventure signals. It can reasonably recommend movies with similar environmental, alien, space, and adventure concepts.
+
+### The Dark Knight Rises
+
+Results may include Batman films and movies sharing:
+
+- Christopher Nolan
+- Christian Bale
+- Batman or Gotham-related keywords
+- Crime, thriller, or action genres
+
+### Search Behavior
+
+Example search and fuzzy-matching behavior:
+
+```text
+Avatar                  -> exact match
+avatar                  -> case-insensitive exact match
+The Dark Night          -> may fuzzy-match The Dark Knight
+Dark Kinght             -> may provide the close title suggestions
+zzzxxyy                 -> no match or a few low-confidence suggestions
+```
+
+The actual ranking depends on the processed dataset and the movie metadata.
+
+---
+
+## Limitations
+
+### Content-Only Recommendations
+
+The system never learns from the preferences of other users. It cannot identify relationships that exist because of community behavior rather than shared metadata.
+
+### Cold-Start and Sparse Metadata
+
+Movies with missing plots, genres, keywords, cast, or directors can have weak text profiles and poor recommendations.
+
+### Static Vocabulary
+
+The vocabulary is fixed when `CountVectorizer` is fitted. Words absent from the original dataset cannot be matched after model training.
+
+### Overspecialization
+
+The system tends to recommend sequels or movies from the same genre, cast, or director. It may provide less serendipity than a collaborative or hybrid system.
+
+### No Quality or Freshness Ranking
+
+Similarity is independent of:
+
+- Rating
+- Revenue
+- Critical quality
+- Viewer popularity
+- Release freshness
+- Personal viewing history
+
+A poorly rated but content-similar movie can rank above a less-similar but highly rated movie.
+
+### No Persistent Personalization
+
+There are no accounts, profiles, ratings, or user feedback storage. Every user receives the same result for the same selected movie.
+
+---
+
+## Troubleshooting
+
+### Dataset Not Found
+
+Error:
+
+```text
+TMDB dataset was not found
+```
+
+Place both source CSV files at:
+
+```text
+data/tmdb_5000_movies.csv
+data/tmdb_5000_credits.csv
+```
+
+Then restart Streamlit.
+
+### Posters Are Missing
+
+The app works without posters. If posters do not appear:
+
+- Confirm `.env` exists
+- Confirm `TMDB_API_KEY` contains a valid key
+- Restart Streamlit
+- Check internet access
+- Confirm the TMDB API is reachable
+- Remember that poster lookups are cached for 24 hours
+
+### Port Is Already in Use
+
+Run Streamlit on another port:
+
+```bash
+streamlit run app.py --server.port 8502
+```
+
+### Wrong Python Environment
+
+From the active virtual environment, run:
+
+```bash
+python -m pip install -r requirements.txt
+python -m streamlit run app.py
+```
+
+Using `python -m streamlit` ensures the app and packages use the same interpreter.
+
+### Model Is Outdated
+
+Delete or regenerate the ignored model files:
+
+```bash
+python preprocess.py
+python recommender.py
+```
+
+If the model matrix size does not match the processed DataFrame, `get_or_build_model()` rebuilds it automatically.
+
+---
+
+## Future Improvements
+
+- Replace raw counts with TF-IDF to reduce the effect of common metadata words
+- Add weights for genres, keywords, cast, director, and overview terms
+- Use stemming or lemmatization for overview words
+- Add collaborative filtering using a user-rating matrix
+- Create a hybrid recommender that combines content and collaborative scores
+- Add user accounts and viewing-history personalization
+- Add persistent ratings and liked-movie collections
+- Display release year, runtime, and vote information
+- Improve poster loading with remote-image fallback handling
+- Cache recommendations for popular queries
+- Use approximate nearest-neighbor search for a larger dataset
+- Add automated unit and integration tests
+- Add Docker support and cloud deployment
+- Expose the recommendation function through a REST API
+
+---
+
+## Contributing
+
+Contributions can include:
+
+- Adding tests
+- Improving preprocessing
+- Improving title matching
+- Enhancing the Streamlit interface
+- Adding evaluation metrics
+- Improving documentation
+- Refactoring model-loading logic
+- Adding new deployment options
+
+Before contributing:
+
+1. Create a new branch
+2. Keep changes focused
+3. Test preprocessing and recommendation behavior
+4. Do not commit `.env` or API secrets
+5. Update this README for user-visible changes
+
+---
+
+## License
+
+No license file is currently included in this repository. The source code and documentation should not be redistributed or reused commercially until a license is added by the repository owner.
